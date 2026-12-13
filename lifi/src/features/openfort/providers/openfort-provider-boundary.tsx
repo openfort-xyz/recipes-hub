@@ -47,7 +47,7 @@ export interface OpenfortProviderBoundaryProps extends PropsWithChildren {
 
 export const OpenfortProviderBoundary = ({
   children,
-  debugMode = true,
+  debugMode = false,
 }: OpenfortProviderBoundaryProps) => {
   return (
     <OpenfortProvider
