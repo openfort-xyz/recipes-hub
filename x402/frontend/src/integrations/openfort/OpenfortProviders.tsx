@@ -27,7 +27,6 @@ export function OpenfortProviders({ children }: { children: React.ReactNode }) {
       <WagmiProvider config={wagmiConfig}>
         <OpenfortWagmiBridge>
           <OpenfortProvider
-            debugMode
             publishableKey={import.meta.env.VITE_OPENFORT_PUBLISHABLE_KEY!}
             // Set the wallet configuration. In this example, we will be using the embedded signer.
             walletConfig={{
