@@ -22,6 +22,12 @@ import {
   verifyWithFacilitator,
 } from "./payment.js";
 
+function sanitizeWalletType(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? header[0] : header;
+  const cleaned = (raw ?? "embedded").replace(/[\r\n\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+  return cleaned || "embedded";
+}
+
 function sendPaymentError(res: Response, error: unknown, errorLabel = "Failed to sign payment"): void {
   console.error(JSON.stringify({ context: "backend-wallet", ...toErrorJson(error) }));
   if (error instanceof PaymentVerificationError) {
@@ -102,109 +108,118 @@ export async function handleProtectedContent(
   facilitatorAuth?: { keyId: string; keySecret: string },
 ): Promise<void> {
   // V1: X-PAYMENT; V2: PAYMENT-SIGNATURE (Migration Guide)
-  const paymentHeader = (req.headers["x-payment"] ?? req.headers["payment-signature"]) as
-    | string
-    | undefined;
-  const transactionHash = req.headers["x-transaction-hash"] as string | undefined;
+  const rawPaymentHeader = req.headers["x-payment"] ?? req.headers["payment-signature"];
+  const paymentHeader = typeof rawPaymentHeader === "string" ? rawPaymentHeader : undefined;
+  const rawTxHash = req.headers["x-transaction-hash"];
+  const transactionHash = typeof rawTxHash === "string" && rawTxHash.length > 0 ? rawTxHash : undefined;
 
   if (!paymentHeader && !transactionHash) {
     res.status(402).json(createPaymentRequiredResponse(paywall));
     return;
   }
 
-  if (transactionHash) {
-    try {
-      await verifyOnChainPayment(transactionHash, paywall, paywall.rpcUrl);
-      const walletType = (req.headers["x-wallet-type"] as string) || "embedded";
-      console.log(`x402 tx | wallet: ${walletType} | gas: on-chain`);
-      res.status(200).json({
-        success: true,
-        message: "Payment accepted via on-chain transaction! Here's your protected content.",
-        transactionHash,
-        content: {
-          title: "Premium Content Unlocked",
-          data: "This is the protected content you paid for!",
-          timestamp: new Date().toISOString(),
-        },
-      });
-    } catch (error) {
-      if (error instanceof PaymentVerificationError) {
-        res.status(402).json({ code: error.code, message: error.message });
-      } else {
-        console.error(JSON.stringify({ context: "Payment verification (tx hash)", ...toErrorJson(error) }));
-        res.status(500).json({ error: "Internal server error" });
-      }
-    }
-    return;
-  }
+  const walletType = sanitizeWalletType(req.headers["x-wallet-type"]);
+  type PaymentMode = "on-chain" | "facilitator" | "off-chain";
+  const paymentMode: PaymentMode = transactionHash
+    ? "on-chain"
+    : facilitatorUrl
+      ? "facilitator"
+      : "off-chain";
 
-  const header = paymentHeader ?? "";
-  if (facilitatorUrl) {
-    try {
-      const raw = decodePaymentHeader(header);
-      const payment = parsePaymentPayload(raw);
-      const verifyResult = await verifyWithFacilitator(
-        facilitatorUrl,
-        payment,
-        paywall,
-        facilitatorAuth,
-      );
-      if (!verifyResult.isValid) {
-        res.status(402).json({
-          code: "FACILITATOR_VERIFY_INVALID",
-          message: "Payment verification failed",
+  const paymentHandlers: Record<PaymentMode, () => Promise<void>> = {
+    "on-chain": async () => {
+      try {
+        await verifyOnChainPayment(transactionHash ?? "", paywall, paywall.rpcUrl);
+        console.log(`x402 tx | wallet: ${walletType} | gas: on-chain`);
+        res.status(200).json({
+          success: true,
+          message: "Payment accepted via on-chain transaction! Here's your protected content.",
+          transactionHash,
+          content: {
+            title: "Premium Content Unlocked",
+            data: "This is the protected content you paid for!",
+            timestamp: new Date().toISOString(),
+          },
         });
-        return;
+      } catch (error) {
+        if (error instanceof PaymentVerificationError) {
+          res.status(402).json({ code: error.code, message: error.message });
+        } else {
+          console.error(JSON.stringify({ context: "Payment verification (tx hash)", ...toErrorJson(error) }));
+          res.status(500).json({ error: "Internal server error" });
+        }
       }
-      const settleResult = await settleWithFacilitator(
-        facilitatorUrl,
-        payment,
-        paywall,
-        facilitatorAuth,
-      );
-      const walletType = (req.headers["x-wallet-type"] as string) || "embedded";
-      console.log(`x402 tx | wallet: ${walletType} | gas: facilitator`);
-      res.status(200).json({
-        success: true,
-        message: "Payment accepted via facilitator! Here's your protected content.",
-        transactionHash: settleResult.transaction,
-        content: {
-          title: "Premium Content Unlocked",
-          data: "This is the protected content you paid for!",
-          timestamp: new Date().toISOString(),
-        },
-      });
-    } catch (error) {
-      if (error instanceof FacilitatorError || error instanceof PaymentVerificationError) {
-        const code = error instanceof FacilitatorError ? error.code : (error as PaymentVerificationError).code;
-        res.status(402).json({ code, message: error.message });
-      } else {
-        console.error(JSON.stringify({ context: "Payment verification (facilitator)", ...toErrorJson(error) }));
-        res.status(500).json({ error: "Internal server error" });
+    },
+    facilitator: async () => {
+      const header = paymentHeader ?? "";
+      try {
+        const raw = decodePaymentHeader(header);
+        const payment = parsePaymentPayload(raw);
+        const verifyResult = await verifyWithFacilitator(
+          facilitatorUrl,
+          payment,
+          paywall,
+          facilitatorAuth,
+        );
+        if (!verifyResult.isValid) {
+          res.status(402).json({
+            code: "FACILITATOR_VERIFY_INVALID",
+            message: "Payment verification failed",
+          });
+          return;
+        }
+        const settleResult = await settleWithFacilitator(
+          facilitatorUrl,
+          payment,
+          paywall,
+          facilitatorAuth,
+        );
+        console.log(`x402 tx | wallet: ${walletType} | gas: facilitator`);
+        res.status(200).json({
+          success: true,
+          message: "Payment accepted via facilitator! Here's your protected content.",
+          transactionHash: settleResult.transaction,
+          content: {
+            title: "Premium Content Unlocked",
+            data: "This is the protected content you paid for!",
+            timestamp: new Date().toISOString(),
+          },
+        });
+      } catch (error) {
+        if (error instanceof FacilitatorError || error instanceof PaymentVerificationError) {
+          const code = error instanceof FacilitatorError ? error.code : (error as PaymentVerificationError).code;
+          res.status(402).json({ code, message: error.message });
+        } else {
+          console.error(JSON.stringify({ context: "Payment verification (facilitator)", ...toErrorJson(error) }));
+          res.status(500).json({ error: "Internal server error" });
+        }
       }
-    }
-    return;
-  }
+    },
+    "off-chain": async () => {
+      const header = paymentHeader ?? "";
+      try {
+        await verifyOffChainPayment(header, paywall);
+        res.status(200).json({
+          success: true,
+          message: "Payment accepted! Here's your protected content.",
+          content: {
+            title: "Premium Content Unlocked",
+            data: "This is the protected content you paid for!",
+            timestamp: new Date().toISOString(),
+          },
+        });
+      } catch (error) {
+        if (error instanceof PaymentVerificationError) {
+          res.status(402).json({ code: error.code, message: error.message });
+        } else {
+          console.error(JSON.stringify({ context: "Payment verification (off-chain)", ...toErrorJson(error) }));
+          res.status(500).json({ error: "Internal server error" });
+        }
+      }
+    },
+  };
 
-  try {
-    await verifyOffChainPayment(header, paywall);
-    res.status(200).json({
-      success: true,
-      message: "Payment accepted! Here's your protected content.",
-      content: {
-        title: "Premium Content Unlocked",
-        data: "This is the protected content you paid for!",
-        timestamp: new Date().toISOString(),
-      },
-    });
-  } catch (error) {
-    if (error instanceof PaymentVerificationError) {
-      res.status(402).json({ code: error.code, message: error.message });
-    } else {
-      console.error(JSON.stringify({ context: "Payment verification (off-chain)", ...toErrorJson(error) }));
-      res.status(500).json({ error: "Internal server error" });
-    }
-  }
+  await paymentHandlers[paymentMode]();
 }
 
 // ---- Backend wallet (Option B) test routes ----

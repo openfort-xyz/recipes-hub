@@ -48,6 +48,16 @@ app.use((req, res, next) => {
   next();
 });
 
+const rateLimitApi = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  message: { error: "Too many requests, try again later." },
+  standardHeaders: true,
+  skip: (req) => req.path === "/api/health",
+});
+
+app.use(rateLimitApi);
+
 // Optional shared-secret auth (see auth.ts). /api/health stays open so smoke checks and load
 // balancers never need the secret.
 app.use((req, res, next) => {
