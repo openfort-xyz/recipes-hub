@@ -212,7 +212,7 @@ export async function handleChangePubKeyMessage(req: Request, res: Response, con
 
 export async function handleChangePubKeySubmit(req: Request, res: Response, config: Config): Promise<void> {
   const { accountIndex, l1Sig } = req.body as { accountIndex?: number; l1Sig?: string };
-  if (typeof accountIndex !== "number" || typeof l1Sig !== "string" || !l1Sig) {
+  if (typeof accountIndex !== "number" || !Number.isFinite(accountIndex) || typeof l1Sig !== "string" || !l1Sig) {
     res.status(400).json({ error: "Body must include numeric accountIndex and string l1Sig." });
     return;
   }

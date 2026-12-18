@@ -22,6 +22,12 @@ import {
   verifyWithFacilitator,
 } from "./payment.js";
 
+function sanitizeWalletType(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? header[0] : header;
+  const cleaned = (raw ?? "embedded").replace(/[\r\n\x00-\x1f\x7f]/g, "").trim().slice(0, 64);
+  return cleaned || "embedded";
+}
+
 function sendPaymentError(res: Response, error: unknown, errorLabel = "Failed to sign payment"): void {
   console.error(JSON.stringify({ context: "backend-wallet", ...toErrorJson(error) }));
   if (error instanceof PaymentVerificationError) {
@@ -102,20 +108,21 @@ export async function handleProtectedContent(
   facilitatorAuth?: { keyId: string; keySecret: string },
 ): Promise<void> {
   // V1: X-PAYMENT; V2: PAYMENT-SIGNATURE (Migration Guide)
-  const paymentHeader = (req.headers["x-payment"] ?? req.headers["payment-signature"]) as
-    | string
-    | undefined;
-  const transactionHash = req.headers["x-transaction-hash"] as string | undefined;
+  const rawPaymentHeader = req.headers["x-payment"] ?? req.headers["payment-signature"];
+  const paymentHeader = typeof rawPaymentHeader === "string" ? rawPaymentHeader : undefined;
+  const rawTxHash = req.headers["x-transaction-hash"];
+  const transactionHash = typeof rawTxHash === "string" && rawTxHash.length > 0 ? rawTxHash : undefined;
 
   if (!paymentHeader && !transactionHash) {
     res.status(402).json(createPaymentRequiredResponse(paywall));
     return;
   }
 
+  const walletType = sanitizeWalletType(req.headers["x-wallet-type"]);
+
   if (transactionHash) {
     try {
       await verifyOnChainPayment(transactionHash, paywall, paywall.rpcUrl);
-      const walletType = (req.headers["x-wallet-type"] as string) || "embedded";
       console.log(`x402 tx | wallet: ${walletType} | gas: on-chain`);
       res.status(200).json({
         success: true,
@@ -135,11 +142,8 @@ export async function handleProtectedContent(
         res.status(500).json({ error: "Internal server error" });
       }
     }
-    return;
-  }
-
-  const header = paymentHeader ?? "";
-  if (facilitatorUrl) {
+  } else if (facilitatorUrl) {
+    const header = paymentHeader ?? "";
     try {
       const raw = decodePaymentHeader(header);
       const payment = parsePaymentPayload(raw);
@@ -162,7 +166,6 @@ export async function handleProtectedContent(
         paywall,
         facilitatorAuth,
       );
-      const walletType = (req.headers["x-wallet-type"] as string) || "embedded";
       console.log(`x402 tx | wallet: ${walletType} | gas: facilitator`);
       res.status(200).json({
         success: true,
@@ -183,26 +186,26 @@ export async function handleProtectedContent(
         res.status(500).json({ error: "Internal server error" });
       }
     }
-    return;
-  }
-
-  try {
-    await verifyOffChainPayment(header, paywall);
-    res.status(200).json({
-      success: true,
-      message: "Payment accepted! Here's your protected content.",
-      content: {
-        title: "Premium Content Unlocked",
-        data: "This is the protected content you paid for!",
-        timestamp: new Date().toISOString(),
-      },
-    });
-  } catch (error) {
-    if (error instanceof PaymentVerificationError) {
-      res.status(402).json({ code: error.code, message: error.message });
-    } else {
-      console.error(JSON.stringify({ context: "Payment verification (off-chain)", ...toErrorJson(error) }));
-      res.status(500).json({ error: "Internal server error" });
+  } else {
+    const header = paymentHeader ?? "";
+    try {
+      await verifyOffChainPayment(header, paywall);
+      res.status(200).json({
+        success: true,
+        message: "Payment accepted! Here's your protected content.",
+        content: {
+          title: "Premium Content Unlocked",
+          data: "This is the protected content you paid for!",
+          timestamp: new Date().toISOString(),
+        },
+      });
+    } catch (error) {
+      if (error instanceof PaymentVerificationError) {
+        res.status(402).json({ code: error.code, message: error.message });
+      } else {
+        console.error(JSON.stringify({ context: "Payment verification (off-chain)", ...toErrorJson(error) }));
+        res.status(500).json({ error: "Internal server error" });
+      }
     }
   }
 }

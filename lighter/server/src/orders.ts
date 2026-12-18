@@ -204,7 +204,10 @@ export async function adoptServerKey(config: Config, credentials: AdoptedCredent
     );
   }
 
-  console.warn(`[lighter-server] adopted new trading key for account ${credentials.accountIndex}`);
+  const safeAccountIndex = Number.isSafeInteger(credentials.accountIndex)
+    ? String(credentials.accountIndex).replace(/[\r\n]/g, "")
+    : "invalid";
+  console.warn(`[lighter-server] adopted new trading key for account ${safeAccountIndex}`);
 
   // Runs in the background rather than blocking the HTTP response the app is waiting on — same
   // reasoning as the startup self-test in server.ts.
