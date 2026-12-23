@@ -79,7 +79,7 @@ pnpm add @openfort/openfort-node@0.12.2 mppx@0.10.1 viem@2.56.5 ox@0.14.44
 | `new Openfort(secretKey, { walletSecret })` | `lib/openfort.ts` | API secret key + wallet secret | https://www.openfort.io/docs/products/server/setup |
 | `openfort.accounts.evm.backend.create()` | `lib/openfort.ts` | Wallet secret | https://www.openfort.io/docs/products/server/accounts |
 | `openfort.accounts.evm.backend.get({ id })` | `lib/openfort-account.ts` | — | https://www.openfort.io/docs/products/server/accounts |
-| `account.sign({ hash })` (raw hash signing for Tempo transactions) | `lib/openfort-account.ts` | Any v2 signing policy must accept `signEvmHash` | https://www.openfort.io/docs/products/server/evm/viem-integration |
+| `account.sign({ hash })` (raw hash signing for Tempo transactions) | `lib/openfort-account.ts` | A signing policy blocks this unless it accepts `signEvmHash`, which signs any hash. See Failure modes | https://www.openfort.io/docs/products/server/evm/viem-integration |
 | `account.signMessage` / `account.signTypedData` | `lib/openfort-account.ts` | — | https://www.openfort.io/docs/products/server/evm/viem-integration |
 | Treasury backend wallet (`TREASURY_WALLET_ID`) | `lib/treasury.ts` | Backend wallet funded with PathUSD on Tempo | https://www.openfort.io/docs/products/server/workflows/agentic-wallets |
 
@@ -91,7 +91,7 @@ pnpm add @openfort/openfort-node@0.12.2 mppx@0.10.1 viem@2.56.5 ox@0.14.44
 | ``Error: Secret key must be at least 32 bytes. Generate one with `openssl rand -base64 32` and set MPP_SECRET_KEY or pass it to Mppx.create().`` (the weather route returns 500) | `MPP_SECRET_KEY` is shorter than 32 bytes | Set it to `openssl rand -base64 32` output |
 | `TREASURY_WALLET_ID not configured` | `/api/agent/fund` called without a treasury wallet id | Set `TREASURY_WALLET_ID` to a funded backend wallet id |
 | `Standard EVM signTransaction is not supported — a Tempo chain serializer is required` | The Openfort viem account was used with a non-Tempo chain | Use it only with `tempoModerato` (or another Tempo chain); for other chains use Openfort's `sendTransaction` |
-| `Forbidden. You don't have permission to access this resource.` | Documented in the openfort-book for 7702 sends; same signEvmHash path, not reproduced here. A v2 signing policy on the account has no accept rule for `signEvmHash`, which `account.sign({ hash })` uses | Add an accept rule for `signEvmHash`, or pre-flight with `openfort.policies.evaluate({ operation: "signEvmHash", accountId })` |
+| `Forbidden. You don't have permission to access this resource.` | A signing policy on the account has no accept rule for `signEvmHash`, which `account.sign({ hash })` uses | An accept rule for `signEvmHash` unblocks it, but it signs any hash, including a token permit, so the policy no longer limits the wallet. Add it only to a wallet that holds test funds |
 
 ## Notes
 
