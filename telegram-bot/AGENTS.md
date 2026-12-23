@@ -79,7 +79,7 @@ pnpm add @openfort/openfort-node@0.12.2 viem@2.55.5
 | `Missing environment variable OPENFORT_FEE_SPONSORSHIP_ID. Copy .env.example to .env and fill it in (see README).` (same form for every required variable) | A required variable is unset | Fill `.env` from `.env.example` |
 | `Missing TELEGRAM_BOT_TOKEN. Create a bot with @BotFather (/newbot) and put the token in .env. …` | `pnpm start` without a bot token | Set `TELEGRAM_BOT_TOKEN`, or use `pnpm demo` |
 | `APIError: Authentication failed (request_id: …)` (status 401, thrown from `signHash` during `sendTransaction`) | `OPENFORT_WALLET_SECRET` is from another project or was rotated | Use the current wallet secret of the project that owns `OPENFORT_SECRET_KEY` |
-| `Forbidden. You don't have permission to access this resource.` | Documented in the openfort-book for 7702 sends; same signEvmHash path, not reproduced here. A v2 signing policy on the account has no accept rule for `signEvmHash` | Add an accept rule for `signEvmHash`; pre-flight with `openfort.policies.evaluate({ operation: "signEvmHash", accountId })` |
+| `Forbidden. You don't have permission to access this resource.` | A signing policy rejected the send. Openfort evaluates each call as `sendEvmTransaction`. A wallet's first send on a chain also signs an EIP-7702 authorization, evaluated as `signEvmHash` | Accept `sendEvmTransaction` for the calls the bot makes. Create it as an account-scoped policy, after the wallet's first send. Don't keep an accept rule for `signEvmHash`: it signs any hash, including a token permit. See https://www.openfort.io/docs/configuration/policies#what-a-backend-send-is-evaluated-as |
 
 ## Notes
 - `openfort.accounts.evm.backend.get({ address })` requires the EIP-55 checksummed address, not lowercase.
